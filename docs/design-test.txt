@@ -1,0 +1,6 @@
+Seed 116; N = 90 grid = 61 sigma = 0.04 M; one equal-cost follow-up, prior fixed.
+Score choices: {'B': 0, 'I': 90, 'C': 0}
+score: mean mass on generating scheme 0.6597, multiclass Brier 0.3375 (lower is better)
+B at 6 s: mean mass on generating scheme 0.5738, multiclass Brier 0.4252 (lower is better)
+I at 1 s: mean mass on generating scheme 0.6591, multiclass Brier 0.3376 (lower is better)
+random B/I/C: mean mass on generating scheme 0.5836, multiclass Brier 0.4303 (lower is better)
