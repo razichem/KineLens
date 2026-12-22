@@ -1,0 +1,1 @@
+\`\`\`yaml cff-version: 1.2.0 message: "If you use KineLens in your research, please cite it as below." authors: - family-names: "Hemmati" given-names: "Kiamahr" title: "KineLens: Intelligent Physical Chemistry Research Platform" date-released: 2026-12-22 url: "[suspicious link removed]" license: GPL-3.0-or-later
