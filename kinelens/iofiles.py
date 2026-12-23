@@ -20,7 +20,7 @@ def read_table(path):
             sheet = book.active
             if (sheet.max_column or 0) > 12 or (sheet.max_row or 0) > 5001:
                 raise ValueError("Large sheet")
-            rows = list(sheet.values)
+            rows = [r for r in sheet.values if any(c is not None for c in r)]
         finally:
             book.close()
     else:
@@ -42,24 +42,6 @@ def save_table(path, t, y, axis="t"):
         out = csv.writer(f)
         out.writerow([axis, *y])
         out.writerows(zip(t, *y.values()))
-
-
-def qe_output(text):
-    if "JOB DONE." not in text or re.search(
-        "convergence NOT achieved|Error in routine", text, re.I
-    ):
-        raise ValueError("Missing JOB DONE or failed convergence")
-    values = re.findall(r"!\s+total energy\s*=\s*([-+.0-9eEdD]+)\s+Ry\b", text)
-    if not values:
-        raise ValueError("No pw.x total energies (Ry)")
-    ry = np.array([float(v.replace("D", "E").replace("d", "e")) for v in values])
-    if not np.isfinite(ry).all():
-        raise ValueError("Nonfinite energy")
-    return ry, ry * physical_constants["Rydberg constant times hc in eV"][0]
-
-
-def qe_status():
-    return {exe: shutil.which(exe) for exe in ("pw.x", "neb.x")}
 
 
 def write_project(path, project):

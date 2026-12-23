@@ -20,9 +20,3 @@ class Studio(unittest.TestCase):
                 i, [0.2, 0.1, 298, 1e-9] if i != 4 else [0.1, 0.1, 0.5, 298]
             )
             self.assertTrue(all(np.isfinite(v).all() for v in y.values()))
-
-    def test_neb(self):
-        profile, _ = studio.qe_read(
-            "activation energy (->) = 2 eV\nimage energy (eV) error\n1 -3 0 T\n2 -1 0 F\n3 -3 0 T\nneb: convergence achieved\nJOB DONE."
-        )
-        self.assertEqual(profile.max(), 2.0)

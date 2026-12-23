@@ -1,52 +1,43 @@
-import os
+import os, unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-import tempfile, unittest
-from pathlib import Path
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 from kinelens.gui import Window
-from kinelens.research import extract
+
+app = QApplication.instance() or QApplication([])
 
 
-class Desktop(unittest.TestCase):
-    def test_roundtrip(self):
-        app = QApplication.instance() or QApplication([])
-        w = Window()
-        w.show()
-        app.processEvents()
-        with tempfile.TemporaryDirectory() as d:
-            w.notes.setPlainText("کیامهر")
-            for i in range(7):
-                w.select(i)
-                w.spec.setCurrentIndex(i)
-                app.processEvents()
-            w.rebuild(False)
-            w.rebuild(True)
-            w.select(0)
-            w.spec.setCurrentIndex(1)
-            w.preset(3)
-            w.pin()
-            w.preset(4)
-            for i in range(5):
-                w.mode.setCurrentIndex(i)
-            for k in ("pdf", "py", "md", "svg", "kine"):
-                path = Path(d) / ("test." + k)
-                w.path = lambda *a: str(path)
-                if k == "svg":
-                    w.export_plot(w.fig)
-                elif k == "kine":
-                    w.save()
-                else:
-                    w.export(k)
-                self.assertGreater(path.stat().st_size, 100)
-                if k == "pdf":
-                    self.assertIn("KineLens", extract(path))
-                if k == "py":
-                    compile(path.read_text("utf8"), "script", "exec")
-            w.notes.clear()
-            w.load()
-            w.worker.wait()
+class Gui(unittest.TestCase):
+    def setUp(self):
+        self.errors = []
+        QMessageBox.warning = lambda *a: self.errors.append(a[-1])
+        self.w = Window()
+
+    def wait(self):
+        while self.w.worker and self.w.worker.isRunning():
+            self.w.worker.wait(20)
             app.processEvents()
-            self.assertEqual(w.notes.toPlainText(), "کیامهر")
-            self.assertEqual(w.result["best"]["model"], 1)
-            w.close()
+        app.processEvents()
+
+    def test_every_page_and_action(self):
+        w = self.w
+        for i in range(w.pages.count()):
+            w.select(i)
+        for op in (w.simulate, w.calculate, lambda: w.demo(True), lambda: w.demo(False)):
+            op()
+            self.wait()
+        w.refresh(True)
+        self.wait()
+        for i in range(w.extra.count()):
+            w.extra.setCurrentIndex(i)
+            w.set_extra()
+            w.run_extra()
+            self.wait()
+        w.real_example()
+        w.run_fit(False)
+        self.wait()
+        self.assertIn("SSE = 19.87", w.fout.toPlainText())
+        w.rebuild(True)
+        w.rebuild(False)
+        self.wait()
+        self.assertEqual(self.errors, [])

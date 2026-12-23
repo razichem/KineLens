@@ -5,7 +5,6 @@ from scipy.optimize import least_squares, brentq, nnls
 from scipy.integrate import solve_ivp
 from scipy.linalg import expm
 from scipy.constants import R, physical_constants
-from .iofiles import qe_output
 
 F = physical_constants["Faraday constant"][0]
 
@@ -46,14 +45,12 @@ def discovery(t, y, a0, sigma):
                         lambda p: ((sim(p)[:, idx] - data) / sigma).ravel(),
                         np.full(n, h),
                         bounds=(-7, 7),
-                        max_nfev=90,
+                        max_nfev=400,
                     )
                     for h in (0.0, 2.0)
                 ],
                 key=lambda f: f.cost,
             )
-            if not fit.success:
-                continue
             title = ", ".join(names[i] + "→" + names[j] for i, j in edges)
             rank = np.linalg.matrix_rank(
                 fit.jac, tol=max(np.linalg.norm(fit.jac) * 1e-5, 1e-6)
@@ -65,13 +62,14 @@ def discovery(t, y, a0, sigma):
                     rank,
                     np.exp(fit.x) / t[-1],
                     sim(fit.x),
+                    fit.success,
                 )
             )
     results.sort(key=lambda f: f[0])
-    score, title, rank, k, z = results[0]
+    score, title, rank, k, z, _ = results[0]
     message = "ΔBIC   rank    reactions    k (s⁻¹)\n" + "\n".join(
-        f"{v - score:.2f}     {r}/{len(p)}     {s}   {p.round(4)}"
-        for v, s, r, p, _ in results
+        f"{v - score:.2f}     {r}/{len(p)}     {s}   {p.round(4)}" + ("" if ok else "   (not converged)")
+        for v, s, r, p, _, ok in results
     )
     if set(y) == {"A"}:
         message = "A alone cannot identify downstream steps.\n" + message
@@ -80,24 +78,26 @@ def discovery(t, y, a0, sigma):
     return t, dict(zip(names, z.T)), message
 
 
-def mass(text, start, duration):
-    def parse(v):
-        d = {}
-        for term in v.split("+"):
-            hit = re.fullmatch(r"\s*([1-4]?)\s*([A-Za-z][A-Za-z0-9_]*)\s*", term)
-            if not hit:
-                raise ValueError("2 A + B -> C ; 0.3")
-            d[hit[2]] = d.get(hit[2], 0) + int(hit[1] or 1)
-        if sum(d.values()) > 4:
-            raise ValueError("Order > 4")
-        return d
+def side(v):
+    d = {}
+    v = v.strip()
+    split = r"\s+\+\s+" if re.search(r"\s\+\s", v) else r"(?<=[^+\s])\+(?=[^+\s])"
+    for term in re.split(split, v):
+        hit = re.fullmatch(r"(?:([1-4])(?:\s+|(?=[^\W\d_])))?(.+)", term.strip())
+        if not hit:
+            raise ValueError("2 A + B -> C ; 0.3")
+        d[hit[2]] = d.get(hit[2], 0) + int(hit[1] or 1)
+    if sum(d.values()) > 4:
+        raise ValueError("Order > 4")
+    return d
 
+def mass(text, start, duration):
     edges = []
     for row in text.splitlines():
         if not row.strip():
             continue
-        arrow, k = row.split(";")
-        a, b = map(parse, arrow.split("->"))
+        arrow, k = row.replace("→", "->").rsplit(";", 1)
+        a, b = map(side, arrow.split("->"))
         edges.append((a, b, float(k)))
     names = sorted({n for a, b, k in edges for n in a | b})
     if not 0 < len(edges) <= 30 or set(start) - set(names) or not 0 < duration <= 1e5:
@@ -188,53 +188,12 @@ def models(i, v):
     )
 
 
-def qe_read(text):
-    if "activation energy (->)" not in text:
-        ry, ev = qe_output(text)
-        return ev, f"{ry[-1]:.7g} Ry   ·   {ev[-1]:.9g} eV"
-    if "JOB DONE." not in text or not re.search(
-        "neb:.*convergence achieved", text, re.I
-    ):
-        raise ValueError("NEB not converged")
-    block = re.split(r"image\s+energy \(eV\)", text)[-1]
-    values = np.array(
-        [
-            float(i)
-            for i in re.findall(r"(?m)^\s*\d+\s+(-?[\d.]+)\s+[-.\d]+\s+[TF]", block)
-        ]
-    )
-    if len(values) < 3:
-        raise ValueError("Missing NEB profile")
-    return values - values[0], f"NEB ΔE = {values.max() - values[0]:.6g} eV"
-
-
-def run(exe, path):
-    exe = Path(exe).resolve()
-    path = Path(path).resolve()
-    if exe.name.lower() not in [
-        "pw.x",
-        "neb.x",
-        "pw.exe",
-        "neb.exe",
-        "pw.x.exe",
-        "neb.x.exe",
-    ]:
-        raise ValueError("Select pw.x or neb.x")
-    dest = Path(tempfile.mkdtemp(prefix="KineLens-", dir=path.parent))
-    out = dest / "result.out"
-    shutil.copyfile(path, dest / "input.in")
-    for f in path.parent.glob("*"):
-        if f.suffix.lower() == ".upf":
-            shutil.copyfile(f, dest / f.name)
-    with out.open("wb") as file:
-        response = subprocess.run(
-            [str(exe), "-inp", "input.in"],
-            cwd=dest,
-            env={k: v for k, v in os.environ.items() if not k.startswith("KINELENS_")},
-            stdout=file,
-            stderr=subprocess.STDOUT,
-            timeout=1800,
-        )
-    if response.returncode:
-        raise ValueError(str(out))
-    return str(out)
+def initial(text):
+    """'name=1, other=0.5' or the older JSON form."""
+    if text.strip().startswith("{"):
+        return json.loads(text)
+    pattern = r"\s*(.+?)\s*=\s*([-+.\deE]+)\s*(?:[,;،]|$)"
+    found = re.findall(pattern, text)
+    if not found or re.sub(pattern, "", text).strip():
+        raise ValueError("A=1, B=0.8")
+    return {n: float(v) for n, v in found}

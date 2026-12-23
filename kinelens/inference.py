@@ -21,9 +21,10 @@ def validate(t, y, a0, sigma):
         or not np.isfinite(t).all()
         or t[0] < 0
         or t[-1] > 1e10
-        or np.any(np.diff(t) <= 0)
+        or np.any(np.diff(t) < 0)
+        or len(np.unique(t)) < 3
     ):
-        raise ValueError("Use 3–5000 strictly increasing nonnegative times (s)")
+        raise ValueError("Use 3–5000 nondecreasing nonnegative times (s), at least 3 distinct")
     if (
         not y
         or not set(y) <= set(SPECIES)
@@ -74,10 +75,9 @@ def example(only_a=False):
 
 
 def quantile(x, w):
-    idx = np.argsort(x)
-    return x[idx][
-        np.searchsorted(np.cumsum(w[idx]), [0.025, 0.5, 0.975]).clip(0, len(idx) - 1)
-    ]
+    u, inv = np.unique(x, return_inverse=True)
+    mass = np.bincount(inv, w)
+    return np.interp([0.025, 0.5, 0.975], np.cumsum(mass) - mass / 2, u)
 
 
 def analyze(t, y, a0=1.0, sigma=0.015, costs=(1, 1, 2, 2), grid=61):
@@ -105,32 +105,70 @@ def analyze(t, y, a0=1.0, sigma=0.015, costs=(1, 1, 2, 2), grid=61):
                 np.tile(rates if m == 1 else np.linspace(0.01, 0.99, grid), grid),
             )
         )
-        ll = np.zeros(len(ks))
-        for start in range(0, len(ks), 128):
-            sl = slice(start, start + 128)
-            pred = predict(m, t, a0, ks[sl], qs[sl])
-            ll[sl] = -0.5 * sum(
-                np.sum(((pred[s] - v) / sigma) ** 2, axis=-1) for s, v in y.items()
-            )
-        z = logsumexp(ll)
-        w = np.exp(ll - z)
-        w /= w.sum()
-        # Refine the maximum likelihood curve separately from the discrete posterior.
-        j = np.argmax(ll)
+        def loglike(ks, qs):
+            out = np.zeros(len(ks))
+            for start in range(0, len(ks), 128):
+                sl = slice(start, start + 128)
+                pred = predict(m, t, a0, ks[sl], qs[sl])
+                out[sl] = -0.5 * sum(
+                    np.sum(((pred[s] - v) / sigma) ** 2, axis=-1) for s, v in y.items()
+                )
+            return out
+
+        # u = prior-uniform coordinates: log rates, linear branching fraction
+        logged = [True, m == 1][: 2 if m else 1]
+        lim = np.array(
+            [np.log(rates[[0, -1]]) if g else [0.01, 0.99] for g in logged]
+        )
+
+        def natural(u):
+            return [np.exp(v) if g else v for v, g in zip(u, logged)]
 
         def error(p):
             curves = predict(m, t, a0, *p)
             return np.concatenate([(curves[s] - v) / sigma for s, v in y.items()])
 
-        x = [ks[j]] + ([qs[j]] if m else [])
-        bounds = (
-            [rates[0]] + ([qs.min()] if m else []),
-            [rates[-1]] + ([qs.max()] if m else []),
+        coarse = loglike(ks, qs)
+        U = np.array(
+            [np.log(v) if g else v for v, g in zip([ks, qs], logged)]
         )
-        fit = least_squares(error, x, bounds=bounds, x_scale="jac")
-        if not fit.success:
-            raise ValueError("Optimizer did not converge")
-        params = fit.x
+        # several starts so a second mode is not missed
+        starts = [U[:, j] for j in np.argsort(coarse)[::-1][:: max(1, len(ks) // 50)][:4]]
+        sols = [
+            least_squares(lambda u: error(natural(u)), u0, bounds=lim.T)
+            for u0 in starts
+        ]
+        fit = min(sols, key=lambda f: f.cost)
+        params = np.array(natural(fit.x))
+        # zoom the grid onto the posterior mass so intervals do not collapse
+        pts = [U[:, coarse > coarse.max() - 25].T]
+        for f in sols:
+            if f.cost < fit.cost + 25:
+                sd = np.sqrt(np.clip(np.diag(np.linalg.pinv(f.jac.T @ f.jac)), 0, None))
+                pts.append(np.array([f.x - 8 * sd, f.x + 8 * sd]))
+        pts = np.vstack(pts)
+        pad = (lim[:, 1] - lim[:, 0]) / (grid - 1)
+        lo, hi = pts.min(0), pts.max(0)
+        narrow = hi - lo < 1e-9
+        lo[narrow] -= pad[narrow]
+        hi[narrow] += pad[narrow]
+        for _ in range(3):
+            lo, hi = np.maximum(lo, lim[:, 0]), np.minimum(hi, lim[:, 1])
+            step = (hi - lo) / grid
+            axes = [l + d * (np.arange(grid) + 0.5) for l, d in zip(lo, step)]
+            mesh = [g.ravel() for g in np.meshgrid(*axes, indexing="ij")]
+            vals = natural(mesh)
+            ks, qs = vals[0], vals[1] if m else np.zeros(grid)
+            ll = loglike(ks, qs)
+            keep = np.array(mesh)[:, ll > ll.max() - 25]
+            new_lo, new_hi = keep.min(1) - step, keep.max(1) + step
+            if np.all(new_hi - new_lo > 0.5 * (hi - lo)):
+                break
+            lo, hi = new_lo, new_hi
+        z = logsumexp(ll)
+        w = np.exp(ll - z)
+        w /= w.sum()
+        volume = np.prod(step * grid / (lim[:, 1] - lim[:, 0]))
         mean, var = [], []
         for s, v in predict(m, times, a0, ks, qs).items():
             avg = w @ v
@@ -140,7 +178,7 @@ def analyze(t, y, a0=1.0, sigma=0.015, costs=(1, 1, 2, 2), grid=61):
         fits.append(
             dict(
                 model=m,
-                logz=z - np.log(len(ll)),
+                logz=z - np.log(len(ll)) + np.log(volume),
                 params=params,
                 intervals=intervals,
                 mean=np.array(mean),
@@ -183,9 +221,8 @@ def analyze(t, y, a0=1.0, sigma=0.015, costs=(1, 1, 2, 2), grid=61):
         flags.append("balance")
     if len(y) == 4 and (sum(y.values()) < a0 - 6 * sigma).any():
         flags.append("balance-low")
-    if np.isclose(best["params"][0] / rates[0], 1) or np.isclose(
-        best["params"][0] / rates[-1], 1
-    ):
+    checked = best["params"][: 2 if best["model"] == 1 else 1]
+    if any(np.isclose(k / rates[j], 1, rtol=1e-3) for k in checked for j in (0, -1)):
         flags.append("boundary")
     if any(lo == hi for lo, _, hi in best["intervals"]):
         flags.append("grid")

@@ -28,7 +28,7 @@ Windows 10 and 11, x64 | Offline and printable guide
 </header>
 
 <nav>
-<a href="#start">Getting Started</a><a href="#models">Mechanism Comparison</a><a href="#net">Reaction Network</a><a href="#lab">Virtual Laboratory</a><a href="#adv">Advanced Analysis</a><a href="#plot">Paper Plot Digitizer</a><a href="#qe">Quantum ESPRESSO</a><a href="#ai">Assistant</a><a href="#save">Notebook & Export</a><a href="#issues">Troubleshooting</a>
+<a href="#start">Getting Started</a><a href="#models">Mechanism Comparison</a><a href="#net">Reaction Network</a><a href="#lab">Virtual Laboratory</a><a href="#adv">Advanced Analysis</a><a href="#plot">Paper Plot Digitizer</a><a href="#ai">Assistant</a><a href="#save">Notebook & Export</a><a href="#issues">Troubleshooting</a>
 </nav>
 
 <section id="start">
@@ -46,7 +46,7 @@ Windows 10 and 11, x64 | Offline and printable guide
 <h2>Mechanism Comparison</h2>
 <p>This tool compares three first-order hypotheses at constant volume. Initially, only A is present. The direct pathway produces B; the consecutive pathway forms I before B; and in the parallel pathway, part of A is converted to C.</p>
 <h3>Importing Experimental Data</h3>
-<p>Select <b>Import CSV / Excel</b>. The sample file <code>examples/AB.csv</code> is included in the folder. UTF-8, comma-delimited CSV files and the active worksheet of an XLSX file are accepted, up to 8 MB. The first row must contain <code>t</code> and at least one of the columns <code>A</code>, <code>B</code>, <code>I</code>, or <code>C</code>. Enter 3–5,000 unique, ascending, non-negative time points in seconds. Concentrations must be in mol/L; do not leave cells blank. The format below is an educational example.</p>
+<p>Select <b>Import CSV / Excel</b>. The sample file <code>examples/AB.csv</code> is included in the folder. UTF-8, comma-delimited CSV files and the active worksheet of an XLSX file are accepted, up to 8 MB. The first row must contain <code>t</code> and at least one of the columns <code>A</code>, <code>B</code>, <code>I</code>, or <code>C</code>. Enter 3–5,000 non-negative, sorted time points (at least 3 distinct; repeats allowed) in seconds. Concentrations must be in mol/L; do not leave cells blank. The format below is an educational example.</p>
 <pre>t,A,B
 0,1.00,0.00
 1,0.60,0.05
@@ -102,11 +102,7 @@ Species not listed start at zero. The rate-constant unit for a second-order reac
 <p>Open an unrotated PNG or JPEG image. x₀ and x₁ define the left and right bounds; y₀ and y₁ define the bottom and top bounds. For logarithmic axes, enable <b>log X</b> or <b>log Y</b> and enter the actual positive axis values. The zoom and pan tools must be turned off. First click the lower-left intersection of the plot bounds, then the upper-right intersection, and then click the data points. Undo removes the last point. The data are saved as a CSV with x and y columns. To reuse them for kinetic analysis, check units and sort the data, then rename the columns to t and the species name. Validate the digitized values against a known tick mark and cite the original paper.</p>
 </section>
 
-<section id="qe">
-<h2>Quantum ESPRESSO</h2>
-<p>Test <b>Import Output</b> using <code>examples/mock-pw.out</code>. This is a mock sample file. A real pw.x output must end successfully with <code>JOB DONE</code> and contain the total energy in Ry. An NEB output must show convergence and an image-energy table in eV. The difference between the maximum energy along the path and the initial energy is displayed as an approximate barrier. This value is not directly an activation free energy or a rate constant.</p>
-<p>To <b>Run Calculation</b>, you need an installed external program. Select a valid executable (<code>pw.x</code>, <code>pw.exe</code>, <code>neb.x</code>, or <code>neb.exe</code>) and then choose an input file with the <code>.in</code> or <code>.inp</code> extension. The input folder must be writable. Place the UPF files next to the input file, and set <code>pseudo_dir</code> and <code>outdir</code> to the current folder. The application copies the input and UPF files into a new <code>KineLens-</code> subfolder and runs the program with the <code>-inp</code> option. The output, <code>result.out</code>, is saved in that subfolder. Absolute paths in the input file may write outside the folder. Do not run files from untrusted sources. The application waits until completion or for a maximum of 30 minutes. This interface is intended for local, single-process execution. Independently check k-point, cutoff-energy, and pseudopotential convergence.</p>
-</section>
+
 
 <section id="ai">
 <h2>Assistant and Research Papers</h2>
@@ -138,3 +134,10 @@ print(api.evaluate("half", r))</pre>
 </main>
 </body>
 </html>
+<p>New: Paste data, Advanced settings, and custom molecule names in the network and custom reactions (put spaces around +). balance-low means total concentration is below A₀.</p>
+<h2>Fit &amp; compare</h2><pre>A=1 | T=298
+ε A = 1200   # optional: columns are absorbance
+t A
+0 1200
+10 800
+20 540</pre><p>Separate experiments with a blank line. Different T values give Ea. Use &lt;-&gt; for reversible steps and 2 A for second order.</p>

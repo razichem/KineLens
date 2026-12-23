@@ -67,13 +67,6 @@ class Models(unittest.TestCase):
                     wb.save(f)
                 self.assertEqual(io.read_table(f)[2]["A"][-1], 0.25)
 
-    def test_qe(self):
-        sample = "!    total energy = -1.0 Ry\nJOB DONE."
-        self.assertAlmostEqual(io.qe_output(sample)[1][0], -13.60569, places=4)
-        for v in ["", "convergence NOT achieved\n" + sample, sample[:-10]]:
-            with self.assertRaises(ValueError):
-                io.qe_output(v)
-
     def test_ext(self):
         api.register("test", lambda r: r["best"]["model"])
         self.assertEqual(api.evaluate("test", api.analyze(*api.example())), 1)

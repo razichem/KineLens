@@ -1,15 +1,16 @@
 from PySide6.QtWidgets import QDialog, QFormLayout, QDialogButtonBox
 from . import studio
 from PySide6.QtWidgets import (
+    QProgressBar,
     QApplication,
     QListView,
     QStyledItemDelegate,
     QStyleFactory,
     QToolButton,
 )
-from PySide6.QtGui import QPalette, QDesktopServices, QIcon
+from PySide6.QtGui import QIcon, QPixmap, QPalette, QDesktopServices, QIcon
 from PySide6.QtCore import QUrl, QSize
-import os, json, math, traceback
+import os, re, json, math, traceback
 from pathlib import Path
 import numpy as np
 from PySide6.QtWidgets import (
@@ -33,14 +34,14 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QInputDialog,
 )
-from PySide6.QtCore import Qt, QThread, Signal, QPointF
+from PySide6.QtCore import Qt, QThread, Signal, QPointF, QRectF
 from PySide6.QtGui import QPainter, QPen, QColor, QPolygonF
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
 from .catalog import NETWORKS, COMPOUNDS
 from . import inference as kin, lab, iofiles as files, research
 
-COL = ["#087f78", "#e88035", "#5876d5", "#ac5795"]
+COL = ["#1e88e5", "#9b4dff", "#14a6a0", "#d6568b"]
 LTR = Qt.LayoutDirection.LeftToRight
 RTL = Qt.LayoutDirection.RightToLeft
 
@@ -83,6 +84,23 @@ def combo(items):
     w.setMinimumHeight(36)
     w.addItems(items)
     return w
+
+
+FLAGS = {
+    "ambiguous": ("No mechanism is clearly best", "هیچ مسیری با اطمینان برتر نیست"),
+    "A-only": ("Only A measured: also measure B or I", "فقط A داری؛ B یا I را هم اندازه بگیر"),
+    "outlier": ("Some points fit poorly", "بعضی نقاط با مدل جور نیستند"),
+    "negative": ("Negative concentrations in data", "غلظت منفی در داده هست"),
+    "balance": ("Total concentration exceeds A₀", "جمع غلظت‌ها از A₀ بیشتر است"),
+    "balance-low": ("Total concentration is below A₀", "جمع غلظت‌ها از A₀ کمتر است"),
+    "boundary": ("A rate hit the search limit", "یک ثابت سرعت به مرز جست‌وجو رسیده"),
+    "grid": ("Interval too narrow for the grid", "بازه از دقت شبکه باریک‌تر است"),
+}
+
+
+from . import fitting
+
+LOGO = Path(__file__).parent / "assets" / "logo.png"
 
 
 class Task(QThread):
@@ -138,6 +156,13 @@ class Board(QWidget):
             p.drawEllipse(c, 19, 19)
             p.setPen(QColor("white"))
             p.drawText(c + QPointF(-5, 5), "AIBC"[j])
+            if self.app.names[j] != "AIBC"[j]:
+                p.setPen(QColor(self.app.ink))
+                p.drawText(
+                    QRectF(c.x() - 65, c.y() + 21, 130, 20),
+                    Qt.AlignmentFlag.AlignHCenter,
+                    self.app.names[j],
+                )
         p.end()
 
     def mousePressEvent(self, event):
@@ -189,14 +214,17 @@ class Window(QMainWindow):
         self.note = ""
         self.title = "Kinetics 01"
         self.result = None
+        self.names = list("AIBC")
         self.scenario = None
         self.uv = None
+        self.fit_rx = "A <-> B"
+        self.fit_data = "A=1 | T=298\nt A B\n0 1 0\n2 0.55 0.45\n5 0.33 0.67\n10 0.26 0.74"
         self.build()
 
     def help(self):
         QDesktopServices.openUrl(
             QUrl.fromLocalFile(
-                str(Path(__file__).resolve().parents[1] / "Guide-FA.html")
+                str(Path(__file__).resolve().parents[1] / ("Guide-FA.html" if self.fa else "KineLens-User-Guide-English.html"))
             )
         )
 
@@ -219,10 +247,10 @@ class Window(QMainWindow):
 
     def build(self):
         T = self.tr2
-        self.ink = "#e7edf5" if self.dark else "#193747"
-        self.bg = "#101923" if self.dark else "#f1f5f7"
-        self.paper = "#192836" if self.dark else "#ffffff"
-        line = "#365061" if self.dark else "#dae5ea"
+        self.ink = "#e7edf5" if self.dark else "#1c1e3c"
+        self.bg = "#0f1020" if self.dark else "#f1f0f8"
+        self.paper = "#191a30" if self.dark else "#ffffff"
+        line = "#3a3b5c" if self.dark else "#e2e0f0"
         muted = "#a3b8c5" if self.dark else "#587182"
         app = QApplication.instance()
         if app.style().objectName().lower() != "fusion":
@@ -236,7 +264,7 @@ class Window(QMainWindow):
             Text=self.ink,
             Button=self.paper,
             ButtonText=self.ink,
-            Highlight="#00675f",
+            Highlight="#5b3fd6",
             HighlightedText="#ffffff",
             ToolTipBase=self.paper,
             ToolTipText=self.ink,
@@ -248,31 +276,31 @@ class Window(QMainWindow):
         self.setStyleSheet(f"""
         QMainWindow,QWidget#base{{background:{self.bg}}}
         QWidget{{color:{self.ink};font-size:15px}}
-        QWidget#rail{{background:#102739}}
+        QWidget#rail{{background:#141a3a}}
         QLabel#brand{{font-size:25px;font-weight:bold;color:white;padding:8px}}
-        QLabel#credit{{font-size:14px;color:#99ebce;background:#1a4350;border-radius:8px;padding:8px}}
+        QLabel#credit{{font-size:14px;color:#c9bcff;background:#2b2560;border-radius:8px;padding:8px}}
         QLabel#header{{font-weight:600;font-size:23px}}
         QLabel#h{{font-weight:600;font-size:16px}}
         QLabel#sub{{color:{muted};font-size:14px}}
         QWidget#card{{background:{self.paper};border:1px solid {line};border-radius:11px}}
         QPushButton,QLineEdit,QComboBox,QTextEdit,QTableWidget{{background:{self.paper};border:1px solid {line};border-radius:6px;padding:7px}}
         QPushButton{{padding:8px 13px;font-weight:500}}
-        QPushButton:hover{{border-color:#10ab95;color:#11a28f}}
-        QPushButton#go{{color:white;background:#067971;border-color:#067971}}
-        QPushButton#go:hover{{background:#04655e}}
-        QPushButton#nav,QPushButton#on{{background:transparent;color:#c3d7dd;border:none;text-align:{"right" if self.fa else "left"};padding:10px}}
-        QPushButton#on,QPushButton#nav:hover{{background:#086961;color:#ffffff}}
+        QPushButton:hover{{border-color:#7c5cff;color:#6a4be8}}
+        QPushButton#go{{color:white;background:#5b3fd6;border-color:#5b3fd6}}
+        QPushButton#go:hover{{background:#4a31b8}}
+        QPushButton#nav,QPushButton#on{{background:transparent;color:#cfd0ee;border:none;text-align:{"right" if self.fa else "left"};padding:10px}}
+        QPushButton#on,QPushButton#nav:hover{{background:#5b3fd6;color:#ffffff}}
         QHeaderView::section{{background:{self.bg};color:{self.ink};padding:6px;border:none}}
         QTableWidget{{gridline-color:{line}}}
-        QToolBar,QScrollArea{{background:transparent;border:none}} QToolButton{{background:#edf4f6}}
-        QComboBox QAbstractItemView,QListView,QMenu{{background-color:{self.paper};color:{self.ink};selection-color:white;selection-background-color:#00675f;border:1px solid {line};outline:0;padding:4px}}
+        QToolBar,QScrollArea{{background:transparent;border:none}} QToolButton{{background:#eeecf9}}
+        QComboBox QAbstractItemView,QListView,QMenu{{background-color:{self.paper};color:{self.ink};selection-color:white;selection-background-color:#5b3fd6;border:1px solid {line};outline:0;padding:4px}}
         QComboBox QAbstractItemView::item,QListView::item{{min-height:34px;padding:3px 9px;color:{self.ink};background-color:{self.paper}}}
-        QListView::item:selected,QListView::item:hover,QComboBox QAbstractItemView::item:selected,QComboBox QAbstractItemView::item:hover,QMenu::item:selected{{color:#ffffff;background-color:#00675f;border-radius:4px}}
-        QComboBox:focus,QLineEdit:focus,QTextEdit:focus{{border:1px solid #009989}}
+        QListView::item:selected,QListView::item:hover,QComboBox QAbstractItemView::item:selected,QComboBox QAbstractItemView::item:hover,QMenu::item:selected{{color:#ffffff;background-color:#5b3fd6;border-radius:4px}}
+        QComboBox:focus,QLineEdit:focus,QTextEdit:focus{{border:1px solid #7c5cff}}
         QToolButton{{background:{self.paper};color:{self.ink};padding:5px 8px;border:1px solid {line};border-radius:5px;margin:2px}}
-        QToolButton:checked,QToolButton:hover{{background:#00675f;color:white}}
+        QToolButton:checked,QToolButton:hover{{background:#5b3fd6;color:white}}
         QTabBar::tab{{background:{self.paper};color:{self.ink};border-radius:6px;padding:10px 18px;margin:2px}}
-        QTabBar::tab:selected{{background:#00675f;color:white}}
+        QTabBar::tab:selected{{background:#5b3fd6;color:white}}
         QToolTip{{background:{self.paper};color:{self.ink}}}
         """)
         titles = [
@@ -280,7 +308,6 @@ class Window(QMainWindow):
             T("Reaction network", "شبکه واکنش"),
             T("Virtual laboratory", "آزمایشگاه مجازی"),
             T("Graph digitizer", "استخراج از نمودار"),
-            T("Quantum ESPRESSO", "کوانتوم اسپرسو"),
             T("KineAI & literature", "دستیار و مقالات"),
             T("Research notebook", "دفترچه پژوهشی"),
             T("Advanced analysis", "تحلیل پیشرفته"),
@@ -318,7 +345,6 @@ class Window(QMainWindow):
         self.pages.addWidget(self.net_page())
         self.pages.addWidget(self.lab_page())
         self.pages.addWidget(self.digi_page())
-        self.pages.addWidget(self.qe_page())
         self.pages.addWidget(self.ai_page())
         self.notes = QTextEdit()
         self.notes.setPlainText(self.note)
@@ -338,6 +364,23 @@ class Window(QMainWindow):
             )
         )
         self.pages.addWidget(self.advanced())
+        self.pages.addWidget(self.fit_page())
+        self.pages.addWidget(self.overview_page())
+        titles += [T("Fit to data", "برازش روی داده"), T("Overview", "نمای کلی")]
+        for i in (7, 8):
+            self.nav.append(self.btn(titles[i], lambda i=i: self.select(i), "nav"))
+        order = [8, 0, 7, 1, 2, 3, 6, 4, 5]
+        items = rail.layout()
+        for b in self.nav:
+            items.removeWidget(b)
+        for pos, i in enumerate(order):
+            items.insertWidget(1 + pos, self.nav[i])
+        mark = QLabel()
+        pix = QPixmap(str(LOGO))
+        mark.setPixmap(pix.scaled(72, 72, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        items.insertWidget(0, mark)
+        self.setWindowIcon(QIcon(str(LOGO)))
         main = box(self.head, (self.pages, 1), vertical=True, pad=20)
         main.setMinimumSize(960, 675)
         scroll = QScrollArea()
@@ -350,6 +393,8 @@ class Window(QMainWindow):
         if self.result is None and not hasattr(self, "built"):
             self.refresh()
         self.built = True
+        if self.result:
+            self.overview(self.result)
 
     def select(self, i):
         self.page = i
@@ -361,6 +406,8 @@ class Window(QMainWindow):
             b.style().polish(b)
 
     def rebuild(self, lang):
+        if not (self.worker and self.worker.isRunning()):
+            self.fit_rx, self.fit_data = self.rx.toPlainText(), self.fdata.toPlainText()
         if self.worker and self.worker.isRunning():
             return
         advanced = (
@@ -494,6 +541,7 @@ class Window(QMainWindow):
         self.fig, plot = self.plot()
         data = box(
             self.btn(T("Import CSV / Excel", "ورود CSV / Excel"), self.import_file),
+            self.btn(T("Paste data", "چسباندن داده"), self.paste_data),
             self.btn(T("Example A", "مثال A"), lambda: self.demo(True)),
             self.btn(T("Example A+B", "مثال A+B"), lambda: self.demo(False)),
             self.src,
@@ -511,8 +559,6 @@ class Window(QMainWindow):
             self.inputs[1],
             cost,
             self.inputs[2],
-            label(T("Grid", "شبکه")),
-            self.grid,
             None,
             self.btn(T("Analyze", "تحلیل داده"), lambda: self.refresh(True), "go"),
             name="card",
@@ -556,12 +602,128 @@ class Window(QMainWindow):
             self.btn("Python", lambda: self.export("py")),
             self.btn(T("Paper draft", "پیش‌نویس مقاله"), lambda: self.export("md")),
         )
+        extra = box(cost, self.inputs[2], label(T("Grid", "شبکه")), self.grid)
+        more = QCheckBox(T("Advanced settings", "تنظیمات پیشرفته"))
+        more.toggled.connect(extra.setVisible)
+        extra.setVisible(False)
+        controls.layout().insertWidget(4, more)
+        controls.layout().insertWidget(5, extra)
+        steps = label(
+            T(
+                "1) Add data   2) Set initial A and measurement error σ   3) Press Analyze",
+                "۱) داده را وارد کن   ۲) غلظت اولیه A و خطای اندازه‌گیری σ را بده   ۳) «تحلیل داده» را بزن",
+            ),
+            "sub",
+        )
         return box(
+            steps,
             data,
             controls,
             (box((box(actions, (plot, 1), vertical=True), 3), (side, 2)), 1),
             vertical=True,
         )
+
+    def overview_page(self):
+        T = self.tr2
+        self.ofig = Figure(layout="constrained")
+        self.ocanvas = FigureCanvasQTAgg(self.ofig)
+        self.bars = []
+        rows = [label(T("Model probability", "احتمال مدل‌ها"), "h")]
+        for name in kin.SCHEMES:
+            bar = QProgressBar()
+            bar.setRange(0, 1000)
+            rows += [label(name), bar]
+            self.bars.append(bar)
+        self.stats = label("", "h")
+        self.advice = label("", "sub")
+        self.advice.setWordWrap(True)
+        return box(
+            box(self.ocanvas, vertical=True, name="card", pad=10),
+            box(*rows, self.stats, None, vertical=True, name="card", pad=14),
+            box(
+                label(T("Recommended experiment", "پیشنهاد آزمایش بعدی"), "h"),
+                self.advice,
+                None,
+                self.btn(T("Details", "مشاهده جزئیات"), lambda: self.select(0), "go"),
+                vertical=True,
+                name="card",
+                pad=14,
+            ),
+        )
+
+    def overview(self, r):
+        for bar, f in zip(self.bars, r["fits"]):
+            bar.setValue(round(1000 * f["weight"]))
+            bar.setFormat(f"{100 * f['weight']:.1f}%")
+        best = r["best"]
+        self.stats.setText(f"{kin.SCHEMES[best['model']]}\nRMSE  {best['rmse']:.4g}")
+        self.advice.setText(
+            research.advice("next", r, self.fa) if r["design"] else research.advice("", r, self.fa)
+        )
+        ax = self.axes(self.ofig)
+        x = np.linspace(0, self.t[-1], 300)
+        curves = kin.predict(best["model"], x, float(self.opts[0]), *best["params"])
+        for j, name in enumerate(kin.SPECIES):
+            if name in curves and np.ptp(curves[name]) > 0:
+                ax.plot(x, curves[name], color=COL[j], lw=2, label=name)
+                if name in self.y:
+                    ax.scatter(self.t, self.y[name], s=18, color=COL[j])
+        self.finish(ax)
+        self.ocanvas.draw_idle()
+
+    def fit_page(self):
+        T = self.tr2
+        self.rx = QTextEdit()
+        self.fdata = QTextEdit()
+        for w, text in ((self.rx, self.fit_rx), (self.fdata, self.fit_data)):
+            w.setPlainText(text)
+            w.setLayoutDirection(LTR)
+        self.rx.setMaximumHeight(100)
+        self.fout = QTextEdit()
+        self.fout.setReadOnly(True)
+        self.fout.setLayoutDirection(LTR)
+        self.ffig = Figure(layout="constrained")
+        self.fcanvas = FigureCanvasQTAgg(self.ffig)
+        left = box(
+            label(T("Reactions (-> or <->)", "واکنش‌ها (-> یا <->)"), "h"),
+            self.rx,
+            label(T("Experiments: conditions, then a t table", "آزمایش‌ها: شرایط اولیه و بعد جدول t"), "h"),
+            (self.fdata, 1),
+            box(
+                self.btn(T("Fit", "برازش"), lambda: self.run_fit(False), "go"),
+                self.btn(T("Compare mechanisms", "مقایسه مکانیسم‌ها"), lambda: self.run_fit(True)),
+                self.btn(T("Real data example", "نمونه داده واقعی"), self.real_example),
+            ),
+            vertical=True,
+            name="card",
+            pad=12,
+        )
+        right = box((self.fcanvas, 2), (self.fout, 1), vertical=True, name="card", pad=10)
+        return box((left, 2), (right, 3))
+
+    def real_example(self):
+        folder = Path(__file__).resolve().parents[1] / "examples"
+        self.rx.setPlainText((folder / "pinene-reactions.txt").read_text("utf8"))
+        self.fdata.setPlainText((folder / "pinene-data.txt").read_text("utf8"))
+
+    def run_fit(self, comparing):
+        rx, data = self.rx.toPlainText(), self.fdata.toPlainText()
+        self.dispatch(
+            lambda: fitting.compare(data) if comparing else fitting.fit(rx, data),
+            self.show_fit,
+        )
+
+    def show_fit(self, r):
+        self.fout.setPlainText(r["text"])
+        ax = self.axes(self.ffig)
+        for i, (x, sim, t, y) in enumerate(r["curves"]):
+            for j, (name, v) in enumerate(sim.items()):
+                color = f"C{j}"
+                ax.plot(x, v, color=color, ls=["-", "--", ":", "-."][i % 4], label=name if i == 0 else None)
+                if name in y:
+                    ax.scatter(t, y[name], s=18, color=color)
+        self.finish(ax, x="Time", y="Concentration")
+        self.fcanvas.draw_idle()
 
     def stale(self, *args):
         self.result = None
@@ -628,7 +790,7 @@ class Window(QMainWindow):
                 cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 self.rank.setItem(i, j, cell)
                 if j == 1 and f["weight"] > 0.8:
-                    cell.setForeground(QColor("#0aab93"))
+                    cell.setForeground(QColor("#7c5cff"))
         self.finding.setText(
             T("Ambiguous evidence", "تفکیک مدل‌ها قطعی نیست")
             if "ambiguous" in r["flags"]
@@ -656,7 +818,9 @@ class Window(QMainWindow):
             body.append(f"{key}   {mid:.5g}\n95%   [{lo:.5g}, {hi:.5g}]")
         body.append("t½   %.4g s" % r["fingerprint"][1])
         body.append(
-            T("Diagnostics", "بررسی داده") + "   " + (", ".join(r["flags"]) or "—")
+            T("Diagnostics", "بررسی داده")
+            + "\n"
+            + ("\n".join("• " + T(*FLAGS[k]) for k in r["flags"]) or "—")
         )
         body.append(
             T(
@@ -666,6 +830,7 @@ class Window(QMainWindow):
         )
         self.detail.setPlainText("\n\n".join(body))
         self.redraw()
+        self.overview(r)
 
     def redraw(self, *args):
         if self.result is None:
@@ -722,6 +887,31 @@ class Window(QMainWindow):
         self.spec.setCurrentIndex(0 if only else 1)
         self.refresh(True)
 
+    def paste_data(self):
+        text, ok = QInputDialog.getMultiLineText(
+            self,
+            "KineLens",
+            self.tr2(
+                "Copy from Excel and paste. First row: t, A, B (I, C optional)",
+                "از اکسل کپی و اینجا بچسبان. ردیف اول: t ,A ,B (ستون‌های I و C اختیاری)",
+            ),
+            "t\tA\tB\n",
+        )
+        if not ok:
+            return
+        rows = [re.split(r"[\t,; ]+", r.strip()) for r in text.splitlines() if r.strip()]
+        if len(rows) < 4 or rows[0][0] != "t" or any(len(r) != len(rows[0]) for r in rows):
+            raise ValueError(
+                self.tr2("Need a t header and 3+ full rows", "سطر عنوان با t و حداقل ۳ ردیف کامل لازم است")
+            )
+        v = np.array(rows[1:], float)
+        t, y = v[:, 0], dict(zip(rows[0][1:], v[:, 1:].T))
+        kin.validate(t, y, 1, 1)
+        self.t, self.y, self.source = t, y, self.tr2("Pasted data", "داده چسبانده‌شده")
+        self.stale()
+        self.spec.setCurrentText(next(iter(y)))
+        self.refresh(True)
+
     def import_file(self):
         f = self.path("Data (*.csv *.xlsx)")
         if not f:
@@ -748,6 +938,8 @@ class Window(QMainWindow):
                     title=self.title,
                     note=self.note,
                     edges=self.edges,
+                    names=self.names,
+                    fitting=[self.rx.toPlainText(), self.fdata.toPlainText()],
                     opts=self.opts,
                     grid=self.grid.currentText(),
                     t=self.t.tolist(),
@@ -793,7 +985,12 @@ class Window(QMainWindow):
         self.notes.setPlainText(d["note"])
         self.project.setText(d["title"])
         self.edges = d["edges"]
+        self.names = [str(n)[:40] for n in d.get("names", "AIBC")][:4]
+        for w, n in zip(self.namew, self.names):
+            w.setText(n)
         self.board.update()
+        for w, v in zip((self.rx, self.fdata), d.get("fitting", [])):
+            w.setPlainText(str(v))
         self.scenario = None
         self.t, self.y, self.source = t, y, d["source"]
         self.board.start = None
@@ -935,6 +1132,8 @@ class Window(QMainWindow):
             label(T("Reaction scheme", "انتخاب مسیر واکنش"), "h"),
             self.presets,
             hint,
+            label(T("Molecule names", "اسم مولکول‌ها"), "sub"),
+            box(*self.name_fields()),
             (self.board, 1),
             self.btn(T("Keep as reference", "ثبت برای مقایسه"), self.pin),
             self.btn(T("Clear links", "حذف همه مسیرها"), self.clear_links),
@@ -954,6 +1153,20 @@ class Window(QMainWindow):
             ),
             vertical=True,
         )
+
+    def name_fields(self):
+        fields = [field(n, 0) for n in self.names]
+
+        def rename(j, text):
+            self.names[j] = text.strip()[:40] or "AIBC"[j]
+            self.board.update()
+            self.guard(self.simulate)
+
+        for j, w in enumerate(fields):
+            w.setToolTip("AIBC"[j])
+            w.textEdited.connect(lambda text, j=j: rename(j, text))
+        self.namew = fields
+        return fields
 
     def preset(self, i):
         self.edges = [list(e) for e in list(NETWORKS.values())[i]]
@@ -976,7 +1189,7 @@ class Window(QMainWindow):
         self.simulate()
         f = self.path("CSV (*.csv)", True)
         if f:
-            files.save_table(f, self.sim[0], dict(zip("AIBC", self.sim[1].T)))
+            files.save_table(f, self.sim[0], {f"{n} [{k}]" if n != k else k: v for n, k, v in zip(self.names, "AIBC", self.sim[1].T)})
 
     def simulate(self):
         d, a, n, s = [w.text() for w in self.simopts]
@@ -985,7 +1198,7 @@ class Window(QMainWindow):
         )
         ax = self.axes(self.nfig)
         for j, key in enumerate("AIBC"):
-            ax.plot(t, y[:, j], color=COL[j], lw=2.3, label=key)
+            ax.plot(t, y[:, j], color=COL[j], lw=2.3, label=self.names[j].replace("$", "\\$").lstrip("_"))
             if self.mc.isChecked():
                 ax.step(t, mc[:, j], color=COL[j], alpha=0.5, lw=1)
             if self.scenario:
@@ -1169,74 +1382,6 @@ class Window(QMainWindow):
         self.finish(ax, "c (M)", "Absorbance", False)
         self.lread.setText(f"ε = {eps:.5g} M⁻¹ cm⁻¹    intercept = {b:.5g}")
 
-    def qe_page(self):
-        T = self.tr2
-        self.qfig, plot = self.plot()
-        self.qmsg = label(
-            T(
-                "Import completed pw.x output. Total energy is not a free energy barrier.",
-                "خروجی کامل pw.x را باز کن. انرژی کل با سد انرژی آزاد تفاوت دارد.",
-            ),
-            "sub",
-        )
-        return box(
-            box(
-                label("Quantum ESPRESSO", "h"),
-                None,
-                self.btn(T("Run QE", "اجرای محاسبه"), self.runqe),
-                self.btn(T("Open output", "ورود خروجی"), self.read_qe, "go"),
-            ),
-            label(
-                "   ·   ".join(
-                    k + "   " + str(v or "—") for k, v in files.qe_status().items()
-                ),
-                "sub",
-            ),
-            self.qmsg,
-            (plot, 1),
-            self.btn("SVG", lambda: self.export_plot(self.qfig)),
-            vertical=True,
-        )
-
-    def runqe(self):
-        exe = self.path("QE (pw.exe neb.exe pw.x neb.x pw.x.exe neb.x.exe)")
-        if not exe:
-            return
-        f = self.path("Input (*.in *.inp)")
-        if not f:
-            return
-        if (
-            QMessageBox.question(
-                self,
-                "Quantum ESPRESSO",
-                self.tr2(
-                    "Run this trusted executable with the selected input? Time limit 30 minutes.",
-                    "فقط فایل اجرایی و ورودی مورد اعتماد را اجرا کن. محدودیت ۳۰ دقیقه است. اجرا شود؟",
-                )
-                + "\n"
-                + exe
-                + "\n"
-                + f,
-            )
-            == QMessageBox.StandardButton.Yes
-        ):
-            self.dispatch(lambda: studio.run(exe, f), self.show_qe)
-
-    def read_qe(self):
-        f = self.path("Output (*.out *.log *.txt);;All (*)")
-        if f:
-            self.show_qe(f)
-
-    def show_qe(self, f):
-        if Path(f).stat().st_size > 50e6:
-            raise ValueError("50 MB limit")
-        ev, msg = studio.qe_read(Path(f).read_text(errors="replace"))
-        self.qmsg.setText(msg)
-        self.qmsg.setToolTip(f)
-        ax = self.axes(self.qfig)
-        ax.plot(np.arange(1, len(ev) + 1), ev, "o-", color=COL[0])
-        self.finish(ax, "Image" if "NEB" in msg else "SCF result", "Energy (eV)", False)
-
     def advanced(self):
         T = self.tr2
         self.extra = combo(
@@ -1295,7 +1440,7 @@ class Window(QMainWindow):
         self.evals.setText(
             [
                 "",
-                '{"A":1,"B":0.8} | 12',
+                "A=1, B=0.8 | 12",
                 "1,0.5,5",
                 "1,2,0.3,1",
                 "0.12,0.001,0.5,298",
@@ -1310,8 +1455,8 @@ class Window(QMainWindow):
                     "داده‌های صفحه مقایسه، حداکثر ۳۰۰ زمان. ΔBIC کمتر بهتر است. رتبه ناقص یعنی پارامترها مستقل تعیین نمی‌شوند.",
                 ),
                 self.tr2(
-                    "Reaction ; rate. Initial concentrations | seconds",
-                    "هر خط یک واکنش و نرخ. پایین، غلظت‌های اولیه و زمان با | جدا شوند.",
+                    "Reaction ; rate (any molecule names, spaces around +). Below: name=concentration | seconds",
+                    "هر خط: واکنش ; ثابت سرعت. اسم مولکول دلخواه است (دو طرف + فاصله بگذار). پایین: اسم=غلظت | زمان",
                 ),
                 "A max (M), B total (M), K (1/M)",
                 "A max (M), Ka (1/M), Kb[B], r max (M/s)",
@@ -1331,7 +1476,7 @@ class Window(QMainWindow):
             v, d = self.evals.text().split("|")
             src = self.etext.toPlainText()
             self.dispatch(
-                lambda: studio.mass(src, json.loads(v), float(d)), self.present_extra
+                lambda: studio.mass(src, studio.initial(v), float(d)), self.present_extra
             )
         else:
             v = [float(x) for x in self.evals.text().split(",")]

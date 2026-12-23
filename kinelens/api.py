@@ -2,7 +2,7 @@
 
 from .inference import analyze, predict, example, summary
 from .lab import network, experiment, uv_fit
-from .iofiles import read_table, save_table, qe_output
+from .iofiles import read_table, save_table
 from .catalog import NETWORKS, COMPOUNDS
 
 __all__ = [
@@ -15,7 +15,6 @@ __all__ = [
     "uv_fit",
     "read_table",
     "save_table",
-    "qe_output",
     "register",
     "evaluate",
     "NETWORKS",
@@ -36,6 +35,10 @@ def evaluate(name, result):
     return _extensions[name](deepcopy(result))
 
 
-from .studio import mass, discovery, models, qe_read
+from .studio import mass, discovery, models
 
-__all__ += ["mass", "discovery", "models", "qe_read"]
+__all__ += ["mass", "discovery", "models"]
+
+from .fitting import fit, compare
+
+__all__ += ["fit", "compare"]
