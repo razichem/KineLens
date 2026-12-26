@@ -224,6 +224,17 @@ def analyze(t, y, a0=1.0, sigma=0.015, costs=(1, 1, 2, 2), grid=61):
     checked = best["params"][: 2 if best["model"] == 1 else 1]
     if any(np.isclose(k / rates[j], 1, rtol=1e-3) for k in checked for j in (0, -1)):
         flags.append("boundary")
+    if best["model"] == 0:
+        flags.append("fast-step")
+    if "outlier" in flags:
+        from .fitting import better_outside
+
+        try:
+            other = better_outside(t, y, a0)
+        except ValueError:
+            other = None
+        if other and "<->" in other:
+            flags.append("reversible")
     if any(lo == hi for lo, _, hi in best["intervals"]):
         flags.append("grid")
     i, j = np.unravel_index(score.argmax(), score.shape)

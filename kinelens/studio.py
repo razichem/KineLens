@@ -92,47 +92,25 @@ def side(v):
     return d
 
 def mass(text, start, duration):
-    edges = []
+    """Lines 'reaction ; k', optionally '; order A=0.5' or '; mm S 0.5' (last number is Km)."""
+    from .fitting import simulate
+
+    rx, ks, kms = [], [], []
     for row in text.splitlines():
         if not row.strip():
             continue
-        arrow, k = row.replace("→", "->").rsplit(";", 1)
-        a, b = map(side, arrow.split("->"))
-        edges.append((a, b, float(k)))
-    names = sorted({n for a, b, k in edges for n in a | b})
-    if not 0 < len(edges) <= 30 or set(start) - set(names) or not 0 < duration <= 1e5:
-        raise ValueError("Invalid network")
-    L, P = [np.array([[e[h].get(n, 0) for n in names] for e in edges]) for h in (0, 1)]
-    S = P - L
-    k = np.array([e[2] for e in edges])
-    v = np.array([start.get(n, 0) for n in names], float)
-    if not np.all((k > 0) & (k <= 1e7)) or not np.all((v >= 0) & (v <= 1000)):
+        arrow, k, *law = [p.strip() for p in row.split(";")]
+        rate = [float(v) for v in k.split()]
+        ks += rate
+        if law and law[0].startswith("mm"):
+            *law0, km = law[0].split()
+            kms.append(float(km))
+            law = [" ".join(law0)]
+        rx.append(" ; ".join([arrow, *law]))
+    if not all(0 < k <= 1e7 for k in ks) or not all(0 <= v <= 1000 for v in start.values()):
         raise ValueError("Rates or concentrations")
-
-    def limit(t, x):
-        return 1e5 - max(x)
-
-    limit.terminal = True
-    r = solve_ivp(
-        lambda t, x: (k * np.prod(x.clip(0) ** L, axis=1)) @ S,
-        [0, duration],
-        v,
-        t_eval=np.linspace(0, duration, 150),
-        events=limit,
-        method="BDF",
-        atol=1e-11,
-        rtol=1e-8,
-    )
-    if r.status or r.y.min() < -1e-7:
-        raise ValueError("Unstable solution")
-    return (
-        r.t,
-        dict(zip(names, r.y.clip(0))),
-        "Final (M)\n"
-        + "\n".join(f"{n} = {c:.6g}" for n, c in zip(names, r.y[:, -1]))
-        + "\nStoichiometry\n"
-        + str(S),
-    )
+    t, y = simulate("\n".join(rx), ks, kms, start, duration)
+    return t, y, "Final (M)\n" + "\n".join(f"{n} = {c[-1]:.6g}" for n, c in y.items())
 
 
 def models(i, v):

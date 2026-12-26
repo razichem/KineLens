@@ -1,0 +1,51 @@
+"""Scientific guide for every page, in Persian and English (indexed like the app's pages)."""
+
+PAGES = {
+ 8: (("نمای کلی", ["خلاصه نتیجه مقایسه سه مسیر: منحنی مدل برتر، احتمال هر مدل، RMSE و آزمایش پیشنهادی.",
+      "داده را در «مقایسه مکانیسم‌ها» وارد و تحلیل کنید؛ این صفحه خودکار به‌روز می‌شود."]),
+     ("Overview", ["Summary of the three-scheme comparison: best curve, model probabilities, RMSE and the suggested experiment.",
+      "Load and analyze data in Mechanism comparison; this page updates itself."])),
+ 0: (("مقایسه مکانیسم‌ها", ["سه مسیر (بیزی): A→B، A→I→B و A→B , A→C با سینتیک مرتبه اول. وزن هر مدل از درست‌نمایی گاوسی با خطای σ و پیشین برابر به دست می‌آید.",
+      "داده: ستون t (ثانیه) و A, B و در صورت وجود I, C بر حسب مولار. از CSV/Excel یا «چسباندن داده»؛ سپس A₀ و σ را وارد و «تحلیل داده» را بزنید.",
+      "همه مکانیسم‌ها (BIC): هر واکنش را بسازید، «افزودن مکانیسم»، داده را وارد و «مقایسه» بزنید. BIC = n·ln(SSE/n) + q·ln n ؛ کمتر بهتر است.",
+      "وزن بالا یعنی بهترین بین مدل‌های داده‌شده، نه اثبات مکانیسم."]),
+     ("Mechanism comparison", ["Three schemes (Bayesian): A→B, A→I→B and A→B, A→C, first order. Weights use a Gaussian likelihood with error σ and equal priors.",
+      "Data: columns t (s), A, B and optionally I, C in mol/L. Use CSV/Excel or Paste data, set A₀ and σ, then Analyze.",
+      "Any mechanism (BIC): build a reaction, Add mechanism, enter data, Compare. BIC = n·ln(SSE/n) + q·ln n; lower is better.",
+      "A high weight means best among the given models, not proof of a mechanism."])),
+ 7: (("برازش روی داده", ["ثابت‌ها با کمترین مربعات و معادله d[c]/dt = S·v ،  v = k∏[c]ⁿ برازش می‌شوند. چند دما: k = A·exp(−Ea/RT). جذب: A = εlc.",
+      "۱) در زبانه واکنش‌ها نوع را انتخاب و «افزودن واکنش» را بزنید.  ۲) در زبانه داده‌ها غلظت اولیه، دما (کلوین) و جدول را پر کنید (Ctrl+V از اکسل). خانه خالی مجاز است.",
+      "۳) «برازش». بازه ۹۵٪ پهن یا هشدار «قابل تعیین نیست» یعنی داده برای آن ثابت کافی نیست. زمان و غلظت‌ها باید واحد یکسان داشته باشند."]),
+     ("Fit to data", ["Constants are least-squares fits of d[c]/dt = S·v, v = k∏[c]ⁿ. Several temperatures: k = A·exp(−Ea/RT). Absorbance: A = εlc.",
+      "1) On the Reactions tab choose a type and Add reaction. 2) On the Data tab fill initial concentrations, temperature (K) and the table (Ctrl+V from Excel). Empty cells are allowed.",
+      "3) Fit. A wide 95% interval or a not-identifiable warning means the data cannot fix that constant. Keep units consistent."])),
+ 1: (("شبکه واکنش", ["شبیه‌سازی غلظت بر حسب زمان از ثابت‌های معلوم.",
+      "همه نوع واکنش: ردیف‌ها و k (برای برگشتی دو عدد)، غلظت اولیه مثل A=1, B=2 و زمان را وارد و «اجرا» کنید.",
+      "نمای A/I/B/C: دو گره را به ترتیب انتخاب و نرخ بدهید؛ مونت‌کارلو نوسان تصادفی ذرات را نشان می‌دهد."]),
+     ("Reaction network", ["Simulates concentrations against time from known constants.",
+      "All reaction types: fill rows and k (two numbers if reversible), initial values such as A=1, B=2 and time, then Run.",
+      "A/I/B/C board: click two nodes in order and give a rate; Monte Carlo shows random particle fluctuation."])),
+ 2: (("آزمایشگاه مجازی", ["مدل‌های آموزشی: تعادل و وانت هوف (ln K = −ΔH/RT + ΔS/R)، نرنست، بیر–لامبرت، لانگمویر و آرنیوس.",
+      "مدل را انتخاب، پارامترها را با واحد نوشته‌شده وارد و محاسبه کنید. برای کالیبراسیون UV فایل c و Abs را باز کنید."]),
+     ("Virtual lab", ["Teaching models: equilibrium and van 't Hoff (ln K = −ΔH/RT + ΔS/R), Nernst, Beer–Lambert, Langmuir and Arrhenius.",
+      "Pick a model, enter parameters in the units shown and calculate. For UV calibration open a file with c and Abs."])),
+ 3: (("استخراج از نمودار", ["تبدیل تصویر نمودار به عدد با محور خطی یا لگاریتمی.",
+      "مقادیر x0, x1, y0, y1 را وارد کنید، تصویر را باز کنید، اول گوشه (x0,y0)، بعد (x1,y1) و سپس نقاط داده را کلیک و CSV ذخیره کنید. دقت به کیفیت تصویر بستگی دارد."]),
+     ("Plot digitizer", ["Turns a plot image into numbers on linear or log axes.",
+      "Enter x0, x1, y0, y1, open the image, click (x0,y0), then (x1,y1), then the data points, and save CSV. Accuracy depends on image quality."])),
+ 6: (("تحلیل پیشرفته", ["جست‌وجوی مکانیسم، واکنش دلخواه، اتصال، مهار رقابتی، باتلر–ولمر، ولتامتری سطحی و UV دو پیک.",
+      "ابزار را انتخاب، مقادیر پیش‌فرض را تغییر و اجرا کنید. واکنش دلخواه: هر خط «واکنش ; k»، مثلاً A + B -> C ; 0.5"]),
+     ("Advanced analysis", ["Mechanism search, custom reaction, binding, competitive adsorption, Butler–Volmer, surface CV and two-band UV.",
+      "Choose a tool, edit the defaults and run. Custom reaction: one 'reaction ; k' per line, e.g. A + B -> C ; 0.5"])),
+ 4: (("دستیار و مقالات", ["چت با Ollama یا هر سرویس سازگار با OpenAI. سؤال را بنویسید و Enter بزنید؛ دستیار داده و نتایج را می‌بیند و می‌تواند برازش و مقایسه اجرا کند.",
+      "پاسخ مدل ممکن است غلط باشد؛ عددها و منابع را بررسی کنید."]),
+     ("Assistant and papers", ["Chat with Ollama or any OpenAI-compatible service. Type and press Enter; it sees your data and results and can run fits and comparisons.",
+      "Model answers can be wrong; check numbers and sources."])),
+ 5: (("دفترچه پژوهشی", ["فرض‌ها، شرایط آزمایش و نتیجه‌ها را بنویسید؛ همراه پروژه ذخیره می‌شود."]),
+     ("Research notebook", ["Record hypotheses, conditions and results; notes are saved with the project."])),
+}
+
+
+def page(index, fa):
+    title, lines = PAGES[index][0 if fa else 1]
+    return f"<h2>{title}</h2>" + "".join(f"<p>{line}</p>" for line in lines)

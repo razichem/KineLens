@@ -1,7 +1,7 @@
 from PySide6.QtWidgets import QDialog, QFormLayout, QDialogButtonBox
 from . import studio
 from PySide6.QtWidgets import (
-    QProgressBar,
+    QProgressBar, QTabWidget, QScrollArea,
     QApplication,
     QListView,
     QStyledItemDelegate,
@@ -94,13 +94,29 @@ FLAGS = {
     "balance": ("Total concentration exceeds A₀", "جمع غلظت‌ها از A₀ بیشتر است"),
     "balance-low": ("Total concentration is below A₀", "جمع غلظت‌ها از A₀ کمتر است"),
     "boundary": ("A rate hit the search limit", "یک ثابت سرعت به مرز جست‌وجو رسیده"),
+    "fast-step": (
+        "A very short-lived intermediate (faster than your sampling) cannot be ruled out: sample earlier",
+        "حدواسط خیلی کوتاه‌عمر (سریع‌تر از نمونه‌برداری) رد نمی‌شود؛ در زمان‌های ابتدایی‌تر نمونه بگیر",
+    ),
+    "reversible": (
+        "A reversible model fits much better: use the Fit to data page",
+        "مدل برگشت‌پذیر بسیار بهتر برازش می‌شود؛ از صفحه «برازش روی داده» استفاده کن",
+    ),
     "grid": ("Interval too narrow for the grid", "بازه از دقت شبکه باریک‌تر است"),
 }
 
 
-from . import fitting
+from . import fitting, editor, assistant, i18n, help as guide
 
 LOGO = Path(__file__).parent / "assets" / "logo.png"
+
+
+def scrollable(page):
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QScrollArea.Shape.NoFrame)
+    area.setWidget(page)
+    return area
 
 
 class Task(QThread):
@@ -217,6 +233,7 @@ class Window(QMainWindow):
         self.names = list("AIBC")
         self.scenario = None
         self.uv = None
+        self.history, self.consent = [], False
         self.fit_rx = "A <-> B"
         self.fit_data = "A=1 | T=298\nt A B\n0 1 0\n2 0.55 0.45\n5 0.33 0.67\n10 0.26 0.74"
         self.build()
@@ -229,6 +246,7 @@ class Window(QMainWindow):
         )
 
     def tr2(self, en, fa):
+        i18n.record(fa, en)
         return fa if self.fa else en
 
     def guard(self, op):
@@ -245,8 +263,7 @@ class Window(QMainWindow):
         b.clicked.connect(lambda checked=False: self.guard(op))
         return b
 
-    def build(self):
-        T = self.tr2
+    def apply_style(self):
         self.ink = "#e7edf5" if self.dark else "#1c1e3c"
         self.bg = "#0f1020" if self.dark else "#f1f0f8"
         self.paper = "#191a30" if self.dark else "#ffffff"
@@ -303,12 +320,17 @@ class Window(QMainWindow):
         QTabBar::tab:selected{{background:#5b3fd6;color:white}}
         QToolTip{{background:{self.paper};color:{self.ink}}}
         """)
+
+    def build(self):
+        i18n.FA = self.fa
+        T = self.tr2
+        self.apply_style()
         titles = [
             T("Model comparison", "مقایسه مکانیسم‌ها"),
             T("Reaction network", "شبکه واکنش"),
             T("Virtual laboratory", "آزمایشگاه مجازی"),
             T("Graph digitizer", "استخراج از نمودار"),
-            T("KineAI & literature", "دستیار و مقالات"),
+            T("KineAI and literature", "دستیار و مقالات"),
             T("Research notebook", "دفترچه پژوهشی"),
             T("Advanced analysis", "تحلیل پیشرفته"),
         ]
@@ -325,7 +347,7 @@ class Window(QMainWindow):
                 T("Dark / light", "روشن / تیره"), lambda: self.rebuild(False), "nav"
             ),
             self.btn(
-                "English" if self.fa else "فارسی", lambda: self.rebuild(True), "nav"
+                self.tr2("فارسی", "English"), lambda: self.rebuild(True), "nav"
             ),
             self.btn(T("User guide", "راهنمای برنامه"), self.help, "nav"),
             vertical=True,
@@ -341,11 +363,11 @@ class Window(QMainWindow):
             self.btn(T("Save project", "ذخیره پروژه"), self.save, "go"),
         )
         self.pages = QStackedWidget()
-        self.pages.addWidget(self.analysis_page())
-        self.pages.addWidget(self.net_page())
-        self.pages.addWidget(self.lab_page())
-        self.pages.addWidget(self.digi_page())
-        self.pages.addWidget(self.ai_page())
+        self.pages.addWidget(scrollable(self.compare_tabs()))
+        self.pages.addWidget(scrollable(self.net_page()))
+        self.pages.addWidget(scrollable(self.lab_page()))
+        self.pages.addWidget(scrollable(self.digi_page()))
+        self.pages.addWidget(scrollable(self.ai_page()))
         self.notes = QTextEdit()
         self.notes.setPlainText(self.note)
         self.pages.addWidget(
@@ -363,9 +385,9 @@ class Window(QMainWindow):
                 pad=16,
             )
         )
-        self.pages.addWidget(self.advanced())
-        self.pages.addWidget(self.fit_page())
-        self.pages.addWidget(self.overview_page())
+        self.pages.addWidget(scrollable(self.advanced()))
+        self.pages.addWidget(scrollable(self.fit_page()))
+        self.pages.addWidget(scrollable(self.overview_page()))
         titles += [T("Fit to data", "برازش روی داده"), T("Overview", "نمای کلی")]
         for i in (7, 8):
             self.nav.append(self.btn(titles[i], lambda i=i: self.select(i), "nav"))
@@ -381,6 +403,7 @@ class Window(QMainWindow):
         mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
         items.insertWidget(0, mark)
         self.setWindowIcon(QIcon(str(LOGO)))
+        items.addWidget(self.btn(self.tr2("❓ Section guide", "❓ راهنمای این بخش"), self.section_help, "nav"))
         main = box(self.head, (self.pages, 1), vertical=True, pad=20)
         main.setMinimumSize(960, 675)
         scroll = QScrollArea()
@@ -406,51 +429,40 @@ class Window(QMainWindow):
             b.style().polish(b)
 
     def rebuild(self, lang):
-        if not (self.worker and self.worker.isRunning()):
-            self.fit_rx, self.fit_data = self.rx.toPlainText(), self.fdata.toPlainText()
+        """Switch language or theme in place: nothing the user typed is recreated."""
         if self.worker and self.worker.isRunning():
             return
-        advanced = (
-            self.extra.currentIndex(),
-            self.evals.text(),
-            self.etext.toPlainText(),
-        )
-        self.remember()
-        # Restore edited values on language/theme changes.
-        grid = self.grid.currentText()
-        idx = self.spec.currentIndex()
-        mode = self.mode.currentIndex()
-        edu = self.edu.isChecked()
-        mc = self.mc.isChecked()
-        sim = [w.text() for w in self.simopts]
-        labvals = [w.text() for w in self.lfields]
-        image, points, bounds = self.img, self.dpts, [w.text() for w in self.bounds]
-        prompt, answer = self.prompt.text(), self.reply.toPlainText()
         if lang:
             self.fa = not self.fa
+            i18n.FA = self.fa
         else:
             self.dark = not self.dark
-        self.result = None
-        self.build()
-        self.extra.setCurrentIndex(advanced[0])
-        self.evals.setText(advanced[1])
-        self.etext.setPlainText(advanced[2])
-        self.grid.setCurrentText(grid)
-        self.spec.setCurrentIndex(idx)
-        self.mode.setCurrentIndex(mode)
-        self.edu.setChecked(edu)
-        self.mc.setChecked(mc)
-        self.img, self.dpts = image, points
-        self.prompt.setText(prompt)
-        self.reply.setPlainText(answer)
-        for w, v in zip(
-            self.simopts + self.lfields + self.bounds, sim + labvals + bounds
-        ):
-            w.setText(v)
-        self.draw_img()
-        self.refresh()
-        self.simulate()
-        self.calculate()
+        self.apply_style()
+        if lang:
+            i18n.translate(self)
+        for canvas in self.findChildren(FigureCanvasQTAgg):
+            figure = canvas.figure
+            figure.set_facecolor(self.paper)
+            for ax in figure.axes:
+                ax.set_facecolor(self.paper)
+                ax.tick_params(colors=self.ink)
+                ax.xaxis.label.set_color(self.ink)
+                ax.yaxis.label.set_color(self.ink)
+                if ax.get_legend():
+                    for text in ax.get_legend().get_texts():
+                        text.set_color(self.ink)
+            canvas.draw_idle()
+        self.board.update()
+        # refresh generated text; a half-typed field must not stop the switch
+        redo = [self.simulate, self.calculate, self.draw_img]
+        if self.result:
+            redo.insert(0, lambda: self.present(self.result))
+        for op in redo:
+            try:
+                op()
+            except ValueError:
+                pass
+        self.select(self.page)
 
     def remember(self):
         self.note = self.notes.toPlainText()
@@ -673,26 +685,32 @@ class Window(QMainWindow):
 
     def fit_page(self):
         T = self.tr2
-        self.rx = QTextEdit()
-        self.fdata = QTextEdit()
-        for w, text in ((self.rx, self.fit_rx), (self.fdata, self.fit_data)):
-            w.setPlainText(text)
-            w.setLayoutDirection(LTR)
-        self.rx.setMaximumHeight(100)
+        self.fdata = editor.Experiments()
+        self.rx = editor.Reactions(changed=self.sync_species)
+        self.rx.setPlainText(self.fit_rx)
+        self.fdata.setPlainText(self.fit_data)
+        self.sync_species()
+        steps = QTabWidget()
+        steps.addTab(self.rx, T("1. Reactions", "۱. واکنش‌ها"))
+        steps.addTab(self.fdata, T("2. Data", "۲. داده‌ها"))
+        self.mechanisms = []
         self.fout = QTextEdit()
         self.fout.setReadOnly(True)
         self.fout.setLayoutDirection(LTR)
         self.ffig = Figure(layout="constrained")
         self.fcanvas = FigureCanvasQTAgg(self.ffig)
         left = box(
-            label(T("Reactions (-> or <->)", "واکنش‌ها (-> یا <->)"), "h"),
-            self.rx,
-            label(T("Experiments: conditions, then a t table", "آزمایش‌ها: شرایط اولیه و بعد جدول t"), "h"),
-            (self.fdata, 1),
+            (steps, 1),
             box(
                 self.btn(T("Fit", "برازش"), lambda: self.run_fit(False), "go"),
                 self.btn(T("Compare mechanisms", "مقایسه مکانیسم‌ها"), lambda: self.run_fit(True)),
                 self.btn(T("Real data example", "نمونه داده واقعی"), self.real_example),
+            ),
+            box(
+                self.btn(T("Open Excel", "ورود از اکسل"), self.open_excel),
+                self.btn(T("Excel template", "ساخت فایل اکسل الگو"), self.save_template),
+                self.btn(T("Add to comparison", "افزودن به مقایسه"), self.keep_mechanism),
+                None,
             ),
             vertical=True,
             name="card",
@@ -700,6 +718,185 @@ class Window(QMainWindow):
         )
         right = box((self.fcanvas, 2), (self.fout, 1), vertical=True, name="card", pad=10)
         return box((left, 2), (right, 3))
+
+    def sync_species(self):
+        try:
+            names = [n for e in fitting.reactions(self.rx.toPlainText()) for s in e for n in s]
+        except ValueError:
+            return
+        self.fdata.sync(list(dict.fromkeys(names)))
+
+    def keep_mechanism(self):
+        self.mechanisms.append(self.rx.toPlainText())
+        self.statusBar().showMessage(self.tr2(f"{len(self.mechanisms)} mechanisms in the list", f"{len(self.mechanisms)} مکانیسم در فهرست مقایسه"), 5000)
+
+    def section_help(self):
+        d = QDialog(self)
+        d.setWindowTitle("KineLens")
+        d.resize(640, 520)
+        view = QTextEdit()
+        view.setReadOnly(True)
+        view.setLayoutDirection(Qt.LayoutDirection.RightToLeft if self.fa else LTR)
+        view.setHtml(guide.page(self.page, self.fa))
+        layout = QVBoxLayout(d)
+        layout.addWidget(view)
+        d.exec()
+
+    def compare_tabs(self):
+        tabs = QTabWidget()
+        tabs.addTab(self.analysis_page(), self.tr2("A/I/B/C (Bayesian)", "سه مسیر اصلی (بیزی)"))
+        tabs.addTab(self.any_page(), self.tr2("Any mechanism (BIC)", "همه مکانیسم‌ها (BIC)"))
+        return tabs
+
+    def any_page(self):
+        T = self.tr2
+        rx, data = editor.Reactions(), editor.Experiments()
+        rx.changed = lambda: self.guard(lambda: sync())
+        out = QTextEdit()
+        out.setReadOnly(True)
+        out.setLayoutDirection(LTR)
+        figure, plot = self.plot()
+        self.cmp_list = []
+
+        def sync():
+            try:
+                names = [n for m in [*self.cmp_list, rx.toPlainText()] if m
+                         for e in fitting.reactions(m) for s in e for n in s]
+            except ValueError:
+                return
+            data.sync(list(dict.fromkeys(names)))
+
+        def add():
+            fitting.reactions(rx.toPlainText())
+            self.cmp_list.append(rx.toPlainText())
+            sync()
+            out.setPlainText("\n".join(f"M{i}: {m}".replace("\n", self.tr2("; ", " ، ")) for i, m in enumerate(self.cmp_list, 1)))
+
+        def clear():
+            self.cmp_list.clear()
+            out.clear()
+
+        def take():
+            if not self.y:
+                raise ValueError("Load data first")
+            names = list(self.y)
+            rows = ["\t".join(map(str, r)) for r in zip(self.t, *self.y.values())]
+            data.setPlainText("\n".join([f"A={self.inputs[0].text()}", "\t".join(["t", *names]), *rows]))
+
+        def show(r):
+            out.setPlainText("\n".join(f"{100 * w:5.1f}%  {t}" for w, (t, _) in zip(r["weights"], r["ranking"]))
+                             + "\n\n" + r["text"])
+            ax = self.axes(figure)
+            for i, (x, sim, t, y) in enumerate(r["curves"]):
+                for j, (name, v) in enumerate(sim.items()):
+                    ax.plot(x, v, color=f"C{j}", ls=["-", "--", ":", "-."][i % 4], label=name if i == 0 else None)
+                    if name in y:
+                        ax.scatter(t, y[name], s=18, color=f"C{j}")
+            self.finish(ax, x="Time", y="Concentration")
+            figure.canvas.draw_idle()
+
+        def run():
+            text = data.toPlainText()
+            mechanisms = list(self.cmp_list)
+            if rx.toPlainText() and rx.toPlainText() not in mechanisms:
+                mechanisms.append(rx.toPlainText())
+            self.dispatch(lambda: fitting.compare(text, mechanisms), show)
+
+        rx.add("->", "A", "B", "")
+        data.add()
+        sync()
+        self.cmp = (rx, data, out, add, run, take)
+        left = QTabWidget()
+        left.addTab(rx, T("1. Mechanisms", "۱. مکانیسم‌ها"))
+        left.addTab(data, T("2. Data", "۲. داده‌ها"))
+        return box(
+            box(
+                (left, 1),
+                box(self.btn(T("Add mechanism", "افزودن مکانیسم"), add), self.btn(T("Clear list", "پاک کردن فهرست"), clear),
+                    self.btn(T("Use data of first tab", "داده زبانه اول"), take)),
+                self.btn(T("Compare", "مقایسه"), run, "go"),
+                vertical=True,
+            ),
+            box((plot, 2), (out, 1), vertical=True),
+        )
+
+    def general_page(self):
+        self.srx = editor.Reactions(rates=True)
+        self.srx.add("->", "A + B", "C", "", "0.5")
+        self.sstart, self.stime = field("A=1, B=2", 0), field("10", 80)
+        self.sfig, plot = self.plot()
+
+        def run():
+            rows = [r for r in self.srx.rows() if r[1] and r[2]]
+            ks = [float(v) for r in rows for v in r[4].split()[: 2 if r[0] == "<->" else 1]]
+            if any(r[0] == "<->" and len(r[4].split()) != 2 for r in rows):
+                raise ValueError(self.tr2("Reversible: write two constants in the k column", "برای واکنش برگشتی دو ثابت با فاصله در ستون k بنویس"))
+            t, y = fitting.simulate(self.srx.toPlainText(), ks, [r[5] for r in rows if r[0] == "mm"],
+                                    fitting.initial(self.sstart.text()), float(self.stime.text()))
+            ax = self.axes(self.sfig)
+            for n, v in y.items():
+                ax.plot(t, v, label=n)
+            self.finish(ax, x="Time", y="Concentration")
+            self.sfig.canvas.draw_idle()
+
+        self.srun = run
+        return box(
+            self.srx,
+            box(label(self.tr2("Initial concentrations", "غلظت اولیه")), self.sstart, label(self.tr2("Time", "زمان")), self.stime,
+                self.btn(self.tr2("Run", "اجرا"), run, "go")),
+            (plot, 1),
+            vertical=True,
+        )
+
+    def context(self):
+        parts = ["Reactions:\n" + self.rx.toPlainText(), "Data:\n" + self.fdata.toPlainText()[:2500],
+                 "Fit output:\n" + self.fout.toPlainText()]
+        if self.result:
+            parts.append("Mechanism comparison:\n" + kin.summary(self.result))
+        return "\n\n".join(parts)
+
+    def send_chat(self):
+        text = self.prompt.text().strip()
+        if not text:
+            return
+        url, _ = assistant.settings()
+        if not assistant.is_local(url) and not self.consent:
+            ask = QMessageBox.question(self, "KineLens", self.tr2("Send your question, data and results to the external service?", "سؤال، داده‌ها و نتایج به سرویس بیرونی فرستاده شود؟"))
+            if ask != QMessageBox.StandardButton.Yes:
+                return
+            self.consent = True
+        self.history.append({"role": "user", "content": text})
+        self.reply.append("\n🧑 " + text)
+        self.prompt.clear()
+        history, context = list(self.history), self.context()
+        self.dispatch(lambda: assistant.chat(history, context), self.answer)
+
+    def answer(self, raw):
+        self.history.append({"role": "assistant", "content": raw})
+        text, action = assistant.split_action(raw)
+        self.reply.append("\n🤖 " + text)
+        if action.get("reactions"):
+            fitting.reactions(str(action["reactions"]))
+            self.rx.setPlainText(str(action["reactions"]))
+            self.reply.append(self.tr2("⚙ Reactions set on the Fit page", "⚙ واکنش‌ها در صفحه برازش تنظیم شد"))
+        run = action.get("run")
+        if run in ("fit", "compare"):
+            self.select(7)
+            self.run_fit(run == "compare")
+        elif run == "simulate":
+            self.select(1)
+
+    def open_excel(self):
+        path = QFileDialog.getOpenFileName(self, "KineLens", "", "Excel (*.xlsx)")[0]
+        if path:
+            rx, data = fitting.read_workbook(path)
+            self.rx.setPlainText(rx)
+            self.fdata.setPlainText(data)
+
+    def save_template(self):
+        path = QFileDialog.getSaveFileName(self, "KineLens", "KineLens-template.xlsx", "Excel (*.xlsx)")[0]
+        if path:
+            fitting.write_template(path)
 
     def real_example(self):
         folder = Path(__file__).resolve().parents[1] / "examples"
@@ -709,7 +906,7 @@ class Window(QMainWindow):
     def run_fit(self, comparing):
         rx, data = self.rx.toPlainText(), self.fdata.toPlainText()
         self.dispatch(
-            lambda: fitting.compare(data) if comparing else fitting.fit(rx, data),
+            lambda: fitting.compare(data, self.mechanisms or [rx]) if comparing else fitting.fit(rx, data),
             self.show_fit,
         )
 
@@ -776,8 +973,31 @@ class Window(QMainWindow):
     def closeEvent(self, event):
         if self.worker and self.worker.isRunning():
             event.ignore()
-        else:
+            self.statusBar().showMessage(self.tr2("A calculation is still running", "محاسبه هنوز در حال اجراست"), 4000)
+            return
+        if not self.isVisible():
             event.accept()
+            return
+        answer = self.ask_close()
+        if answer == "discard":
+            event.accept()
+            return
+        if answer == "save" and self.guard(self.save):
+            event.accept()
+            return
+        event.ignore()
+
+    def ask_close(self):
+        box_ = QMessageBox(self)
+        box_.setWindowTitle("KineLens")
+        box_.setText(self.tr2("Are you sure you want to close?", "آیا مطمئن هستید که می‌خواهید برنامه را ببندید؟"))
+        save = box_.addButton(self.tr2("Save project and close", "ذخیره پروژه و بستن"), QMessageBox.ButtonRole.AcceptRole)
+        discard = box_.addButton(self.tr2("Close without saving", "بستن بدون ذخیره"), QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box_.addButton(self.tr2("Cancel", "انصراف"), QMessageBox.ButtonRole.RejectRole)
+        box_.setDefaultButton(cancel)
+        box_.setEscapeButton(cancel)
+        box_.exec()
+        return {save: "save", discard: "discard"}.get(box_.clickedButton(), "cancel")
 
     def present(self, r):
         self.result = r
@@ -927,8 +1147,6 @@ class Window(QMainWindow):
 
     def save(self):
         self.remember()
-        if self.result is None:
-            raise ValueError("Run analysis before saving")
         f = self.path("KineLens (*.kine)", True)
         if f:
             files.write_project(
@@ -939,7 +1157,9 @@ class Window(QMainWindow):
                     note=self.note,
                     edges=self.edges,
                     names=self.names,
-                    fitting=[self.rx.toPlainText(), self.fdata.toPlainText()],
+                    fit_tables=[self.rx.rows(), self.fdata.state()],
+                    compare_tables=[self.cmp_list, self.cmp[0].rows(), self.cmp[1].state()],
+                    general=[self.srx.rows(), self.sstart.text(), self.stime.text()],
                     opts=self.opts,
                     grid=self.grid.currentText(),
                     t=self.t.tolist(),
@@ -957,6 +1177,8 @@ class Window(QMainWindow):
                     ],
                 ),
             )
+            return True
+        return False
 
     def load(self):
         f = self.path("KineLens (*.kine)")
@@ -991,6 +1213,27 @@ class Window(QMainWindow):
         self.board.update()
         for w, v in zip((self.rx, self.fdata), d.get("fitting", [])):
             w.setPlainText(str(v))
+        def fill(table, rows):
+            table.table.setRowCount(0)
+            for row in rows:
+                table.add(*map(str, row))
+
+        if "fit_tables" in d:
+            rows, state = d["fit_tables"]
+            fill(self.rx, rows)
+            self.fdata.restore(state)
+        if "compare_tables" in d:
+            mechanisms, rows, state = d["compare_tables"]
+            self.cmp_list[:] = [str(m) for m in mechanisms]
+            fill(self.cmp[0], rows)
+            self.cmp[1].restore(state)
+        if "general" in d:
+            rows, start, time = d["general"]
+            self.srx.table.setRowCount(0)
+            for row in rows:
+                self.srx.add(*map(str, row))
+            self.sstart.setText(str(start))
+            self.stime.setText(str(time))
         self.scenario = None
         self.t, self.y, self.source = t, y, d["source"]
         self.board.start = None
@@ -1142,7 +1385,7 @@ class Window(QMainWindow):
             pad=14,
         )
         self.simulate()
-        return box(
+        classic = box(
             settings,
             (box((left, 1), (plot, 2)), 1),
             box(
@@ -1153,6 +1396,10 @@ class Window(QMainWindow):
             ),
             vertical=True,
         )
+        tabs = QTabWidget()
+        tabs.addTab(self.general_page(), T("All reaction types", "همه نوع واکنش"))
+        tabs.addTab(classic, T("A/I/B/C board", "نمای گرافیکی A/I/B/C"))
+        return tabs
 
     def name_fields(self):
         fields = [field(n, 0) for n in self.names]
@@ -1609,36 +1856,23 @@ class Window(QMainWindow):
     def ai_page(self):
         T = self.tr2
         self.prompt = field("", 0)
-        self.prompt.setPlaceholderText(
-            T("Try “next experiment” or “hypothesis”", "مثلاً آزمایش بعدی یا فرضیه")
-        )
+        self.prompt.setPlaceholderText(T("Ask and press Enter", "بنویس و Enter بزن"))
+        self.prompt.returnPressed.connect(lambda: self.guard(self.send_chat))
         self.reply = QTextEdit()
         self.reply.setReadOnly(True)
-        info = label(
-            T(
-                "Local help uses rules. Online actions send only your typed question. Verify DOI metadata and model answers.",
-                "راهنمای محلی قاعده‌محور است. گزینه‌های آنلاین فقط متن ورودی را می‌فرستند. ارجاع‌ها و پاسخ مدل را بررسی کن.",
-            ),
-            "sub",
-        )
-        info.setWordWrap(True)
+        for m in self.history:
+            self.reply.append(m["content"])
         return box(
             box(
                 label("KineAI", "header"),
                 None,
                 self.btn(T("Model settings", "تنظیمات مدل"), self.ai_settings),
-            ),
-            info,
-            self.prompt,
-            box(
-                self.btn(T("Local help", "راهنمای محلی"), self.local_ai, "go"),
-                self.btn(T("Read PDF locally", "خواندن محلی PDF"), self.read_pdf),
+                self.btn(T("Read PDF", "خواندن PDF"), self.read_pdf),
                 self.btn("Crossref ↗", lambda: self.online(False)),
-                self.btn(T("AI provider ↗", "مدل خارجی ↗"), lambda: self.online(True)),
-                None,
                 self.btn(T("Add to notes", "افزودن به دفترچه"), self.add_note),
             ),
             (self.reply, 1),
+            box((self.prompt, 1), self.btn(T("Send", "ارسال"), self.send_chat, "go")),
             vertical=True,
             name="card",
             pad=18,
