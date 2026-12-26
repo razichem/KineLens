@@ -70,7 +70,7 @@ ollama run qwen2.5:3b "hello"
 
 ## محدودیت‌ها
 The Bayesian tab compares three first-order schemes; the "Any mechanism" tab ranks user mechanisms by BIC.
-Discovery covers directed graphs on A, B, I, C with up to three edges. No general scientific validation or certification is claimed.
+Discovery covers directed graphs on A, B, I, C with up to three edges.
 
 ## License
 Source license GPL-3.0-or-later. Third-party components retain their own licenses. Python 3.12.10 comes from python.org, Windows wheels from PyPI. See runtime/LICENSE.txt and dist-info metadata. Qt and Qt for Python sources: https://download.qt.io/archive/qt/6.8/6.8.3/ and https://download.qt.io/official_releases/QtForPython/pyside6/ . Runtime libraries are replaceable. External model services and keys are not included.
